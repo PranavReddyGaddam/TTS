@@ -1,0 +1,44 @@
+# Emotion-Conditioned Tacotron2 Configuration
+
+# Model Architecture
+n_symbols: 256
+embedding_dim: 512
+n_emotions: 5
+encoder_lstm_hidden: 256
+decoder_lstm_hidden: 1024
+
+# Audio Processing
+n_mels: 80
+n_fft: 1024
+hop_length: 256
+sampling_rate: 22050
+
+# Training
+learning_rate: 0.001
+batch_size: 16
+checkpoint_interval: 1000
+max_epochs: 1000
+
+# Emotion Mapping
+emotions:
+  neutral: 0
+  amused: 1
+  angry: 2
+  disgusted: 3
+  sleepy: 4
+
+# Paths
+# Google Drive paths (for Colab)
+# After mounting Drive in Colab, use these paths:
+drive_mount_path: "/content/drive/MyDrive"
+drive_project_folder: "Data 266 Project"
+ljspeech_root: "/content/drive/MyDrive/Data 266 Project/LJSpeech-1.1"
+emovdb_root: "/content/drive/MyDrive/Data 266 Project/EmoV-DB"
+
+# Local paths (for local development - uncomment if needed)
+# ljspeech_root: "data/LJSpeech-1.1"
+# emovdb_root: "data/EmoV-DB"
+
+checkpoint_dir: "checkpoints"
+output_dir: "outputs"
+

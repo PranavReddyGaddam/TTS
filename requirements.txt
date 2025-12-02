@@ -1,0 +1,34 @@
+# PyTorch and Deep Learning
+torch>=2.0.0
+torchaudio>=2.0.0
+
+# Audio Processing
+librosa>=0.10.0
+soundfile>=0.12.0
+scipy>=1.10.0
+
+# Text Processing
+phonemizer>=3.0.0
+
+# Data Processing
+numpy>=1.24.0
+pandas>=2.0.0
+
+# Visualization and Logging
+matplotlib>=3.7.0
+tensorboard>=2.13.0
+tqdm>=4.65.0
+
+# Configuration
+pyyaml>=6.0
+
+# Jupyter Notebooks (for Colab/local notebooks)
+jupyter>=1.0.0
+ipython>=8.12.0
+
+# Optional: For WER evaluation
+# openai-whisper>=20230314
+
+# Optional: For MOS prediction
+# mosnet (if available)
+
