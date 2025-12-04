@@ -5,6 +5,7 @@ Supports LJSpeech (neutral) and EmoV-DB (emotional) datasets
 
 import os
 import csv
+import re
 import numpy as np
 import torch
 from torch.utils.data import Dataset, DataLoader
@@ -19,7 +20,7 @@ class TTSDataset(Dataset):
     """
     
     def __init__(self, ljspeech_root=None, emovdb_root=None, sampling_rate=22050, 
-                 n_fft=1024, hop_length=256, n_mels=80):
+                 n_fft=1024, hop_length=256, n_mels=80, mel_cache_dir=None):
         """
         Args:
             ljspeech_root: Path to LJSpeech dataset root
@@ -28,11 +29,27 @@ class TTSDataset(Dataset):
             n_fft: FFT window size
             hop_length: Hop length for STFT
             n_mels: Number of mel filterbanks
+            mel_cache_dir: Path to directory containing pre-computed mel-spectrograms (optional)
+                          If provided, will load from cache instead of computing on-the-fly
         """
         self.sampling_rate = sampling_rate
         self.n_fft = n_fft
         self.hop_length = hop_length
         self.n_mels = n_mels
+        self.mel_cache_dir = mel_cache_dir
+        
+        # Check if cache directory exists and has files
+        if self.mel_cache_dir:
+            if os.path.exists(self.mel_cache_dir):
+                cache_files = [f for f in os.listdir(self.mel_cache_dir) if f.endswith('.npy')]
+                if cache_files:
+                    print(f"✓ Mel-spectrogram cache found: {len(cache_files)} files in {self.mel_cache_dir}")
+                else:
+                    print(f"⚠ Cache directory exists but is empty: {self.mel_cache_dir}")
+                    print("  Will compute mel-spectrograms on-the-fly")
+            else:
+                print(f"⚠ Cache directory not found: {self.mel_cache_dir}")
+                print("  Will compute mel-spectrograms on-the-fly")
         
         # Emotion mapping
         self.emotion_map = {
@@ -50,6 +67,13 @@ class TTSDataset(Dataset):
         
         self.samples = []
         
+        # Load CMU Arctic transcripts if EmoV-DB is provided
+        self.cmu_transcripts = {}
+        if emovdb_root and os.path.exists(emovdb_root):
+            transcript_path = os.path.join(emovdb_root, 'cmuarctic.data')
+            if os.path.exists(transcript_path):
+                self._load_cmu_transcripts(transcript_path)
+        
         # Load LJSpeech dataset
         if ljspeech_root and os.path.exists(ljspeech_root):
             self._load_ljspeech(ljspeech_root)
@@ -60,6 +84,69 @@ class TTSDataset(Dataset):
         
         if len(self.samples) == 0:
             raise ValueError("No samples found! Please check dataset paths.")
+    
+    def _load_cmu_transcripts(self, transcript_path):
+        """
+        Load CMU Arctic transcript file and create mapping from sentence IDs to text.
+        
+        Format: ( arctic_a0001 "Text here." )
+        """
+        print(f"Loading CMU Arctic transcripts from {transcript_path}...")
+        
+        pattern = r'\(\s*([^\s"]+)\s+"([^"]+)"\s*\)'
+        parsed_count = 0
+        
+        try:
+            with open(transcript_path, 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith(';') or line.startswith('#'):
+                        continue
+                    
+                    match = re.match(pattern, line)
+                    if match:
+                        sentence_id = match.group(1).strip()
+                        text = match.group(2).strip()
+                        if sentence_id and text:
+                            self.cmu_transcripts[sentence_id] = text
+                            parsed_count += 1
+            
+            print(f"Loaded {parsed_count} CMU Arctic transcripts")
+        except Exception as e:
+            print(f"Warning: Could not load CMU Arctic transcripts: {e}")
+            print("EmoV-DB will use filename-based text instead")
+    
+    def _get_emovdb_transcript(self, wav_filename):
+        """
+        Extract sentence ID from EmoV-DB filename and map to CMU Arctic transcript.
+        
+        EmoV-DB filename format: {emotion}_{range}_{sentence_id}.wav
+        Example: amused_1-15_0001.wav -> arctic_a0001
+        
+        Returns transcript text or None if not found
+        """
+        if not self.cmu_transcripts:
+            return None
+        
+        # Extract sentence ID from filename (e.g., "amused_1-15_0001.wav" -> "0001")
+        # Pattern: emotion_range_sentenceID.wav
+        parts = wav_filename.replace('.wav', '').split('_')
+        if len(parts) < 3:
+            return None
+        
+        sentence_num = parts[-1]  # Last part is the sentence number
+        
+        # Try different CMU Arctic prefixes (a, b, c, d, etc.)
+        # Most EmoV-DB files seem to use 'arctic_a' prefix
+        prefixes = ['a', 'b', 'c', 'd', 'e']
+        
+        for prefix in prefixes:
+            arctic_id = f"arctic_{prefix}{sentence_num}"
+            if arctic_id in self.cmu_transcripts:
+                return self.cmu_transcripts[arctic_id]
+        
+        # If not found, return None (will fall back to filename-based text)
+        return None
     
     def _load_ljspeech(self, root):
         """Load LJSpeech dataset (all neutral emotion)"""
@@ -127,9 +214,12 @@ class TTSDataset(Dataset):
                         
                         wav_path = os.path.join(item_path, wav_file)
                         
-                        # Try to extract text from filename or use placeholder
-                        # EmoV-DB may not have text transcriptions, so we'll use filename
-                        text = wav_file.replace('.wav', '').replace('_', ' ')
+                        # Try to get transcript from CMU Arctic data
+                        text = self._get_emovdb_transcript(wav_file)
+                        
+                        # Fall back to filename-based text if transcript not found
+                        if text is None:
+                            text = wav_file.replace('.wav', '').replace('_', ' ')
                         
                         self.samples.append({
                             'audio_path': wav_path,
@@ -173,8 +263,12 @@ class TTSDataset(Dataset):
                         
                         wav_path = os.path.join(emotion_path, wav_file)
                         
-                        # Try to extract text from filename or use placeholder
-                        text = wav_file.replace('.wav', '').replace('_', ' ')
+                        # Try to get transcript from CMU Arctic data
+                        text = self._get_emovdb_transcript(wav_file)
+                        
+                        # Fall back to filename-based text if transcript not found
+                        if text is None:
+                            text = wav_file.replace('.wav', '').replace('_', ' ')
                         
                         self.samples.append({
                             'audio_path': wav_path,
@@ -239,6 +333,46 @@ class TTSDataset(Dataset):
     
     def __getitem__(self, idx):
         """Get a single sample"""
+        # Try to load from cache first if cache directory is provided
+        if self.mel_cache_dir:
+            mel_path = os.path.join(self.mel_cache_dir, f"mel_{idx:06d}.npy")
+            meta_path = os.path.join(self.mel_cache_dir, f"meta_{idx:06d}.npy")
+            
+            if os.path.exists(mel_path) and os.path.exists(meta_path):
+                try:
+                    # Load cached mel-spectrogram
+                    mel = np.load(mel_path)
+                    
+                    # Load cached metadata
+                    metadata = np.load(meta_path, allow_pickle=True).item()
+                    
+                    # Check if text is already a sequence (list) or a string
+                    if isinstance(metadata['text'], list):
+                        # Already converted to sequence in cache
+                        text_seq = metadata['text']
+                        text_length = len(text_seq)
+                    elif isinstance(metadata['text'], str):
+                        # It's a string, convert it
+                        text_seq = self._text_to_sequence(metadata['text'])
+                        text_length = len(text_seq)
+                    else:
+                        raise ValueError(f"Unexpected text type in cache: {type(metadata['text'])}")
+                    
+                    if len(text_seq) == 0:
+                        raise ValueError("Empty text sequence")
+                    
+                    return {
+                        'text': text_seq,
+                        'text_length': text_length,
+                        'mel': mel,
+                        'mel_length': metadata['mel_length'],
+                        'emotion': metadata['emotion']
+                    }
+                except Exception as e:
+                    # Cache file corrupted or incompatible, fall through to compute on-the-fly
+                    print(f"Warning: Failed to load cached sample {idx}: {e}. Computing on-the-fly...")
+        
+        # Compute on-the-fly (original behavior)
         sample = self.samples[idx]
         
         try:

@@ -15,9 +15,13 @@ sampling_rate: 22050
 
 # Training
 learning_rate: 0.001
-batch_size: 16
+batch_size: 32
 checkpoint_interval: 1000
-max_epochs: 1000
+max_epochs: 200
+# Note: Tacotron2 typically converges in 100-200 epochs
+# Training time: ~2-4 hours per epoch on T4 GPU
+# Total training time: ~200-400 hours for full 200 epochs
+# Consider using early stopping or training for 50-100 epochs initially
 
 # Emotion Mapping
 emotions:
